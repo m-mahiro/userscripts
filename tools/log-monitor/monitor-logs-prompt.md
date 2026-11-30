@@ -15,6 +15,14 @@
 - `ad-end` — 広告終了の記録。`endedBy` が `userscript-skip`（スクリプトでスキップ成功）、
   `manual-click`（マウスで直接クリック）、`after-space-without-button`（ボタン無しでスペース押下後に終了）、
   `other`（その他、原因不明）。
+- `skip-reverted` — スクリプトのスキップから8秒以内に広告が再開した記録。`ad-end` が `userscript-skip` でも
+  実際にはスキップできていない可能性を示すため、問題として扱う（Issue #6）。
+- `ad-signals` — `ad-showing` クラス以外の広告の兆候（`.video-ads` の子要素数、広告オーバーレイ、`video` 要素数）
+  の組み合わせが変わったときの記録。`adShowing:false` なのに他の兆候が広告を示している場合は、
+  スクリプトが広告を認識できていない（ライブ配信の広告など）可能性がある。
+- 全レコードに `live`（ライブ配信か）が付く。`decision` で `btnFound:false` のときは、`skipCandidates`
+  （"skip" を含む表示中の要素）と `signals` も付く。`live:true` で `skipCandidates` が空でない場合は、
+  スキップボタンのセレクタ漏れを疑う。
 - `decision` / `skip-attempt` / `timeline` / `keyup-swallowed` / `key` / `event-method` / `media-method` /
   `media-event` — 診断用の詳細ログ。`survey`/`ad-end` で異常が見つかったときに、同じ `session` の
   前後数秒を見て原因を特定するために使う。
@@ -46,6 +54,9 @@ git log（特に `debug/ad-skip-click-instrumentation` ブランチ）で追え�
 4. 対象レコードの中から、問題を示すものを探す。
    - `survey` で `answer` が `stopped` または `not-skipped`
    - `ad-end` で `endedBy` が `other` のものが目立って多い、または明らかに不自然なパターン
+   - `skip-reverted` が記録されている
+   - `live:true` の `decision` で `btnFound:false` かつ `skipCandidates` が空でない、または
+     `ad-signals` で `adShowing:false` なのに他の兆候が広告を示している
    - その他、ログの中に一見して異常な値（エラーらしき文字列、想定外の type の多発等）
    見つかった問題ごとに、同じ `session` のレコードを前後にたどって、何が起きたかを再構成する。
 5. 問題ごとに、**Issue を必ず1件立てる**（原因の確信度に関係なく、問題が見つかったら必ず作る）。
