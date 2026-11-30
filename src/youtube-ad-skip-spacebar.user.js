@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Ad Skip → Spacebar
 // @namespace    https://github.com/m-mahiro/userscripts
-// @version      1.2.3
+// @version      1.2.4
 // @description  YouTube の広告スキップボタンをスペースキーで押せるようにする
 // @author       m-mahiro
 // @match        https://www.youtube.com/*
@@ -44,7 +44,7 @@
   // ログ送信（DEV_MODE のときだけ動く）
   // ============================================================
   const SCRIPT_NAME = 'youtube-ad-skip-spacebar';
-  const SCRIPT_VERSION = '1.2.3';
+  const SCRIPT_VERSION = '1.2.4';
   const LOG_URL = 'http://127.0.0.1:17321/log/' + SCRIPT_NAME;
   const SESSION_ID = Math.random().toString(36).slice(2, 8);
   const MAX_BUFFER = 1000;
@@ -58,6 +58,17 @@
     }
   }
 
+  // ライブ配信かどうか。ライブの広告は通常の動画と仕組みが違う可能性があるため、全レコードに付ける（Issue #6）
+  function isLiveVideo() {
+    try {
+      const player = document.querySelector('#movie_player');
+      const data = player && player.getVideoData ? player.getVideoData() : null;
+      return data ? !!data.isLive : null;
+    } catch {
+      return null;
+    }
+  }
+
   function log(type, data) {
     if (!DEV_MODE) return;
     buffer.push({
@@ -66,6 +77,7 @@
       session: SESSION_ID,
       version: SCRIPT_VERSION,
       vid: currentVideoId(),
+      live: isLiveVideo(),
       type,
       ...data,
     });
@@ -238,6 +250,31 @@
     return null;
   }
 
+  // SKIP_SELECTORS に合わないスキップボタン（ライブ配信の広告など）を見つけるための計測。
+  // id/class に "skip" を含む表示中の要素を列挙する。DEV_MODE のときだけ呼ばれる。
+  function skipCandidates() {
+    const out = [];
+    for (const el of document.querySelectorAll('[class*="skip" i], [id*="skip" i]')) {
+      if (out.length >= 8) break;
+      if (!isVisible(el)) continue;
+      out.push({ el: describe(el), cls: String(el.className).slice(0, 80), text: (el.textContent || '').trim().slice(0, 20) });
+    }
+    return out;
+  }
+
+  // ad-showing クラス以外の広告の兆候。ライブ配信では ad-showing が付かない可能性があるため（Issue #6）
+  function adSignals() {
+    const player = getPlayer();
+    const videoAds = document.querySelector('.video-ads');
+    return {
+      adShowing: isAdShowing(),
+      videoAdsChildren: videoAds ? videoAds.childElementCount : null,
+      adOverlay: !!document.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout'),
+      videoCount: document.querySelectorAll('video').length,
+      playerCls: player ? String(player.className).slice(0, 300) : null,
+    };
+  }
+
   function describeButton(found) {
     const rect = found.btn.getBoundingClientRect();
     return {
@@ -334,6 +371,8 @@
         ...(found ? describeButton(found) : {}),
         adElapsedMs: adStartAt ? Date.now() - adStartAt : null,
         repeat: e.repeat,
+        // ボタンが見つからなかったときだけ、取りこぼしの手がかりを残す
+        ...(found ? {} : { skipCandidates: skipCandidates(), signals: adSignals() }),
         ...snap(),
       });
     }
@@ -364,6 +403,7 @@
   let adStartAt = null;
   let buttonSeen = false;
   let lastManualClickAt = 0;
+  let lastSignalsKey = null;
 
   if (DEV_MODE) {
     // スペースバーを使わない操作（マウスでスキップボタンを直接クリックする等）による
@@ -383,10 +423,24 @@
 
     setInterval(() => {
       const ad = isAdShowing();
+
+      // 広告の兆候の組み合わせが変わったときだけ記録する（playerCls は変化が多すぎるので比較に含めない）
+      const signals = adSignals();
+      const key = [signals.adShowing, signals.videoAdsChildren > 0, signals.adOverlay, signals.videoCount].join(',');
+      if (key !== lastSignalsKey) {
+        lastSignalsKey = key;
+        log('ad-signals', signals);
+      }
+
       if (ad && adStartAt === null) {
         adStartAt = Date.now();
         buttonSeen = false;
-        log('ad-start', snap());
+        const sinceLastSkipMs = lastSkipAttemptAt ? adStartAt - lastSkipAttemptAt : null;
+        log('ad-start', { sinceLastSkipMs, ...snap() });
+        // スキップ直後に広告が再開した = 見かけ上は成功でも実際はスキップできていない可能性（Issue #6）
+        if (sinceLastSkipMs !== null && sinceLastSkipMs < 8000) {
+          log('skip-reverted', { sinceLastSkipMs, ...snap() });
+        }
       }
       if (ad && !buttonSeen) {
         const found = findSkipButton();
